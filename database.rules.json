@@ -12,16 +12,23 @@
         "stories": {
           "$story": {
             ".write": "auth != null",
-            "title": { ".validate": "newData.isString() && newData.val().length <= 120" },
-            "result": { ".validate": "newData.isString() && newData.val().length <= 8" }
+            "title": {
+              ".validate": "newData.isString() && newData.val().length <= 120"
+            },
+            "result": {
+              ".validate": "newData.isString() && newData.val().length <= 8"
+            }
           }
         },
         "players": {
           "$uid": {
             ".write": "auth != null && auth.uid === $uid",
-            "name": { ".validate": "newData.isString() && newData.val().length <= 24" }
+            "name": {
+              ".validate": "newData.isString() && newData.val().length <= 24"
+            }
           }
-        }
+        },
+        ".write": "auth != null && !newData.exists()"
       }
     },
     "private": {

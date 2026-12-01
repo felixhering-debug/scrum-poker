@@ -32,7 +32,8 @@ Firebase → **Authentication → Settings → Authorized domains**: add `<name>
 
 ## Limits
 - Anyone who knows a room code can join and change stories (like the original tools).
-- Rooms are not deleted automatically; remove old ones in the Firebase console under Realtime Database → `rooms`.
+- Data is deleted when someone clicks **End session & delete all data**, or when the last active person clicks **Leave**. Rooms that are just abandoned (tab closed) stay until deleted in the Firebase console under Realtime Database → `rooms`.
+- Each person's unrevealed vote is private and removed by their own browser when the session ends; if a browser is offline at that moment, that single vote stays until the same person leaves or ends a session again.
 - Free on the Spark plan, plenty for team sizes.
 - Without a configuration the page runs in a demo mode (only tabs in the same browser are synced).
 

@@ -212,6 +212,10 @@ body::before{content:"";position:fixed;inset:0;z-index:-1;background:var(--overl
         <h2>Settings</h2>
         <div class="field"><label for="deckSel">Card deck</label><select id="deckSel"></select></div>
         <label class="chk"><input type="checkbox" id="autoChk"> Reveal automatically when everyone has voted</label>
+        <div style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+          <button class="btn ghost small" id="endBtn" data-act="endSession">End session &amp; delete all data</button>
+          <div class="muted" style="margin-top:6px">Deletes the room, names, votes and stories for everyone.</div>
+        </div>
       </div>
     </div>
   </div>
@@ -260,7 +264,7 @@ function makeLocalDB() {
       get: async () => snapOf(path),
       set: async d => { load(); data[path] = clone(d); save(); notify(); },
       update: async d => { load(); if (!(path in data)) throw {code: "invalid_argument"}; Object.assign(data[path], clone(d)); save(); notify(); },
-      delete: async () => { load(); delete data[path]; save(); notify(); },
+      delete: async () => { load(); Object.keys(data).forEach(k => { if (k === path || k.startsWith(path + "/")) delete data[k]; }); save(); notify(); },
       onSnapshot(next) { const f = () => next(snapOf(path)); subs.add(f); setTimeout(f, 0); return () => subs.delete(f); }
     };
   }
@@ -355,10 +359,12 @@ function showLanding() { $("#landing").hidden = false; $("#room").hidden = true;
 async function enterRoom(code) {
   if (!S.name) { showLanding(); $("#codeIn").value = code; $("#landErr").textContent = "Please enter your name first, then join."; history.replaceState(null, "", location.pathname + location.search); return; }
   leaveRoom();
+  if (S.endedBanner) { S.endedBanner = false; banner(""); }
   S.code = code;
   $("#landing").hidden = true; $("#room").hidden = false;
   $("#codeChip").textContent = code; $("#nameEdit").value = S.name;
   const db = S.db, base = "rooms/" + code;
+  refs.roomRoot = db.doc(base);
   refs.room = db.doc(base + "/meta");
   refs.me = db.doc(base + "/players/" + S.uid);
   refs.priv = db.doc("private/" + S.uid + "/" + code);
@@ -372,18 +378,30 @@ async function enterRoom(code) {
     if (ms.exists) await refs.me.update(spec ? {name: S.name, seen: Date.now(), observer: true, voted: null} : {name: S.name, seen: Date.now(), observer: false});
     else await refs.me.set({name: S.name, observer: spec, voted: null, vote: null, voteRound: null, seen: Date.now()});
   } catch (e) { banner("Could not join the room (check connection and database rules).", true); }
-  S.unsubs.push(refs.room.onSnapshot(s => { S.room = s.exists ? s.data() : null; update(); }, errSub("meta")));
+  S.unsubs.push(refs.room.onSnapshot(s => { const had = !!S.room; S.room = s.exists ? s.data() : null; if (had && !S.room) { sessionEnded(); return; } update(); }, errSub("meta")));
   S.unsubs.push(refs.players.onSnapshot(s => { S.players = s.docs.map(d => Object.assign({id: d.id}, d.data())); update(); }, errSub("players")));
   S.unsubs.push(refs.stories.onSnapshot(s => { S.stories = s.docs.map(d => Object.assign({id: d.id}, d.data())).sort((a, b) => (a.created || 0) - (b.created || 0)); update(); }, errSub("stories")));
   S.unsubs.push(refs.priv.onSnapshot(s => { S.priv = s.exists ? s.data() : null; update(); }, errSub("private")));
-  S.hb = setInterval(() => { if (!document.hidden && refs.me) refs.me.update({seen: Date.now()}).catch(() => {}); }, 45000);
+  S.hb = setInterval(() => { if (!document.hidden && refs.me && S.room) refs.me.update({seen: Date.now()}).catch(() => {}); }, 45000);
   S.tick = setInterval(render, 30000);
 }
 function errSub(label) { return e => banner("Database connection lost at “" + label + "” (" + (e && (e.code || e.message) || "Fehler") + "). Please reload the page.", true); }
-function leaveRoom() {
+function stopListening() {
   S.unsubs.forEach(f => { try { f(); } catch (e) {} }); S.unsubs = [];
   clearInterval(S.hb); clearInterval(S.tick);
+}
+function leaveRoom() {
+  stopListening();
   S.code = null; S.room = null; S.players = []; S.stories = []; S.priv = null; S.pubRound = null; S.revRound = null;
+}
+function sessionEnded() {
+  const priv = refs.priv;
+  leaveRoom();
+  if (priv) priv.delete().catch(() => {});
+  history.replaceState(null, "", location.pathname + location.search);
+  showLanding();
+  S.endedBanner = true;
+  banner("The session was ended. All room data was deleted.");
 }
 
 /* ---------- Abgeleitete Werte ---------- */
@@ -512,7 +530,28 @@ const actions = {
     if (!validCode(c)) { $("#landErr").textContent = "Please enter a valid room code (3–24 characters: a–z, 0–9, -)."; return; }
     setHash(c);
   },
-  leave() { setHash(""); },
+  async leave() {
+    if (S.code && refs.me) {
+      const R = {me: refs.me, priv: refs.priv, root: refs.roomRoot};
+      const others = S.players.filter(p => p.id !== S.uid && isActive(p));
+      stopListening();
+      try {
+        if (others.length) await R.me.delete(); else await R.root.delete();   // last one out deletes the room
+        await R.priv.delete();
+      } catch (e) {}
+    }
+    setHash("");
+  },
+  async endSession(btn) {
+    if (!btn._armed) {
+      btn._armed = true; btn.textContent = "Click again to confirm";
+      btn._t = setTimeout(() => { btn._armed = false; btn.innerHTML = "End session &amp; delete all data"; }, 4000);
+      return;
+    }
+    btn._armed = false; clearTimeout(btn._t); btn.innerHTML = "End session &amp; delete all data";
+    await safe(refs.roomRoot.delete());
+    await safe(refs.priv.delete());
+  },
   async copy(btn) {
     const link = location.href.split("#")[0] + "#" + S.code;
     try { await navigator.clipboard.writeText(link); btn.textContent = "Copied ✓"; }
